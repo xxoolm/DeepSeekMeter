@@ -9,9 +9,10 @@ DeepSeekMeter 是一个 **macOS 菜单栏小工具**（SwiftUI + AppKit）：实
 
 - 工具链：Swift 6（swift-tools-version 6.0），**Swift 5 语言模式**（Package.swift 中显式设置）
 - 平台：macOS 14+（Apple Silicon / Intel 均可），仅 macOS，无 iOS/iPadOS
-- 构建：Swift Package Manager，**无 Xcode 工程、无任何第三方依赖、单 target**
+- 移动端：iOS 版（`ios/`，M1–M5 代码完成，分发待账号）与 Android 版（`android/`，A4 完成，A5 规划中），总体方案见 MOBILE-PLAN.md
+- 构建：Swift Package Manager，**无 Xcode 工程、无任何第三方依赖、单 target**（仅指 macOS 包；iOS 工程在 `ios/` 内，见第 8 节红线 13）
 - 测试：轻量自测（swiftc 直接编译运行，**不依赖 XCTest**）
-- CI：GitHub Actions（push main / PR 触发）；发布：打 `v*` 标签自动出 DMG Release
+- CI：GitHub Actions（push main / PR 触发，覆盖 macOS / Windows / iOS / Android）；发布：打 `v*` 标签自动出 macOS DMG、Windows ZIP 和 Android APK Release
 - 用户文档：README.md（英文）+ README.zh-CN.md（中文），双语惯例
 
 ## 2. 常用命令（改动后必须本地验证）
@@ -23,6 +24,16 @@ swift build -c release           # release 构建
 bash Scripts/run-tests.sh        # 运行自测（全绿才算通过）
 bash Scripts/build-app.sh release # 组装 build/DeepSeekMeter.app 并签名
 bash Scripts/install.sh          # 构建 + 安装到 /Applications 并启动
+
+# iOS 版验证（核心包自测 + 工程结构静态校验必跑；有 Xcode 时还会构建 App 冒烟）
+bash Scripts/run-ios-tests.sh
+python3 Scripts/check-ios-project.py   # 单独跑工程结构校验（无 Xcode 环境的把关）
+
+# 本机有 Xcode 后：一键跑 iOS 模拟器（构建 + 运行 + 截图），详见 docs/install-xcode-and-run.md
+bash Scripts/run-ios-simulator.sh
+
+# Android 核心单测（需 JDK 17 + Android SDK；JVM 直跑无需设备）
+cd android && ./gradlew :core:test
 ```
 
 CI 的验证链：`swift build` → `swift build -c release` → `run-tests.sh` → `build-app.sh release` → 冒烟启动 6 秒。
@@ -50,14 +61,24 @@ windows/                         Windows 版（.NET 8 + WPF，与 macOS 版功�
   src/DeepSeekMeter.Core/        纯逻辑库：Models / Formatting / PlatformService / SettingsStore
   src/DeepSeekMeter/             WPF 应用：MainViewModel / TrayIconController / PopoverWindow / LoginWindow 等
   tests/DeepSeekMeter.Selftest/  轻量自测（控制台，零测试框架）
-  README.md                      Windows 版说明（含与 macOS 版对应关系）
+  README.md                      Windows 英文说明（含与 macOS 版对应关系）
+  README.zh-CN.md                Windows 中文说明
+ios/                             iOS 版（开发中，详见 MOBILE-PLAN.md）
+  DeepSeekMeterCore/             共享核心 Swift Package（PlatformService / Models / Formatting / TokenStoring / AppModel，零第三方依赖；AppModel 注入 TokenStoring+URLSession，可在 macOS 上自测）
+  DeepSeekMeter.xcodeproj        iOS App 工程（SwiftUI，Xcode 16 同步文件夹格式）
+  DeepSeekMeter/                 iOS App 源码（AppMain / TokenStore(Keychain) / Views/ / NotificationService / BackgroundRefreshService）
+  DeepSeekMeterWidget/            WidgetKit 余额小组件（快照驱动；Token 不进 App Group 共享容器）
+  DeepSeekMeterCore/Sources/DeepSeekMeterCoreSelftest/  核心轻量自测（swift run 直接跑，不依赖 XCTest）
+android/                         Android 版（A4 已完成，A5 规划中，详见 MOBILE-PLAN.md 第 4 节）
+  core/                          纯逻辑核心模块（Kotlin，零第三方业务依赖；org.json 手写映射）
+  core/src/test/                 本地 JVM 单测（无需设备；org.json 测试期用官方 jar 替身）
 Scripts/
-  build-app.sh / install.sh / notarize.sh / run-tests.sh / make-icon.sh / generate-icon.swift
+  build-app.sh / install.sh / notarize.sh / publish-windows.ps1 / run-tests.sh / run-ios-tests.sh / make-icon.sh / generate-icon.swift
   Info.plist                     应用包信息（**版本号在这里改**）
   selftest/main.swift            轻量自测源码（swiftc 编译运行）
 .github/workflows/
-  ci.yml                         push main / PR：macOS（构建+自测+打包+冒烟）+ Windows（构建+自测+冒烟）
-  release.yml                    打 v* 标签：构建 DMG 并发布 GitHub Release
+  ci.yml                         push main / PR：macOS、Windows、iOS、Android 构建与自测
+  release.yml                    打 v* 标签：构建 macOS DMG、Windows ZIP、Android APK 并发布 GitHub Release
 ```
 
 ## 4. 架构分层（改动必须遵循）
@@ -106,10 +127,10 @@ Foundation / AppKit / SwiftUI / WebKit
 
 ## 7. 发布流程（维护者）
 
-1. 更新 `Scripts/Info.plist` 的 `CFBundleShortVersionString` 与 `CFBundleVersion`
+1. 更新 `Scripts/Info.plist` 的 `CFBundleShortVersionString` 与 `CFBundleVersion`，并同步 Android `versionName`/`versionCode` 与 Windows 项目程序集版本
 2. 本地 `bash Scripts/build-app.sh release` 验证
 3. 打标签推送：`git tag v0.1.0 && git push origin v0.1.0`
-4. release.yml 自动构建 DMG 并发布 Release（notes 自动生成）
+4. release.yml 自动构建 macOS DMG、Windows ZIP 和 Android APK 并发布 Release（notes 自动生成；iOS 暂不发布二进制）
 5. （可选）有 Developer ID 证书时用 `Scripts/notarize.sh` 公证后重新发布
 
 ## 8. 边界（红线，AI 不得越界）
@@ -117,15 +138,21 @@ Foundation / AppKit / SwiftUI / WebKit
 以下行为视为违规，即使看起来"更完善"：
 
 1. **不引入任何第三方依赖**。零依赖单 target 是刻意设计；新增依赖需先开 Issue 讨论
-2. **不把 Token 存回钥匙串**。Token 刻意存 UserDefaults（ad-hoc 签名下钥匙串会每次启动弹密码授权）；SettingsStore 中已有一次性迁移逻辑，保留即可
+2. **不把 Token 存回钥匙串**（**仅限 macOS 包**：ad-hoc 签名下钥匙串会每次启动弹密码授权；iOS 用 Keychain、Android 用 Keystore 加密，见移动端红线 12）。Token 刻意存 UserDefaults；SettingsStore 中已有一次性迁移逻辑，保留即可
 3. **不把真实 Token / 凭据写进代码、日志、截图或提交**。调试一律用占位符
 4. **不臆造平台接口**。PlatformService 访问的是 platform.deepseek.com 的**私有接口**（`get_user_summary` / `usage/by_api_key/amount` / `usage/by_api_key/cost`，参数 `start`/`end` 为 Unix 秒、`tz` 为秒偏移、`bucket` 分桶粒度），无公开文档；不要凭空猜测 URL、参数或响应字段——改动前抓真实响应验证，并同步更新 selftest 的样例 JSON
 5. **不改数据流向**。所有数据只能来自 DeepSeek 官方接口，不得上报任何第三方；隐私承诺见 README「隐私与数据」
-6. **不引入 Xcode 工程或 XCTest**。测试保持 swiftc 轻量自测（Scripts/selftest/main.swift）；需要更重的测试设施先开 Issue
+6. **不引入 Xcode 工程或 XCTest**（**仅限 macOS 包**；iOS 工程只在 `ios/` 内，且必须通过 Scripts/check-ios-project.py 结构校验，见移动端红线 13）。测试保持 swiftc 轻量自测（Scripts/selftest/main.swift）；需要更重的测试设施先开 Issue
 7. **不破坏平台与语言模式约束**：macOS 14+、Swift 5 语言模式（Package.swift）
 8. **不改语言基调**：代码注释、UI 文案用中文；文档遵循 README.md（EN）+ README.zh-CN.md（ZH）双语惯例
 9. **不破坏 CI**。合入前本地跑完整验证链；CI 红了先修复再继续
 10. **不提交产物与本地文件**：`.build/`、`build/`、`.DS_Store`、`*.xcuserstate`
+
+### 移动端红线（iOS / Android，追加条款）
+
+11. **移动端同样零第三方依赖**：iOS/Android 业务逻辑零第三方依赖；系统框架（URLSession / SwiftUI / WebKit / Security / WidgetKit，以及 Android 的 Compose / HttpURLConnection / WorkManager 等）与平台官方工具不视为第三方（与 Windows 版 WebView2 例外同理）。其中 WorkManager 为 androidx 官方后台调度库，准入已经过 Issue 讨论（红线 1，见 [Issue #11](https://github.com/pppolf/DeepSeekMeter/issues/11)），仅用于 `:app` 层后台刷新，`:core` 保持零 AndroidX 依赖；其他 androidx 库（如 Room / DataStore）不因本条目自动豁免，引入前同样需按红线 1 单独开 Issue 讨论
+12. **Token 存储分平台**：红线第 2 条仅适用于 macOS（ad-hoc 签名下钥匙串每次启动弹密码授权）；**iOS 用 Keychain（kSecClassGenericPassword）、Android 用 Keystore 加密后存 SharedPreferences**——移动端 App 有正式签名，钥匙串不会弹窗；同样不得把真实 Token 写进代码/日志/截图。**小组件快照**（App Group UserDefaults）只放余额等非敏感展示数据，不放 Token
+13. **移动端核心逻辑统一在 `ios/DeepSeekMeterCore`**（Swift 5 语言模式，与 Sources/DeepSeekMeter/ 逐文件对应，防三端漂移）；改动后必须跑核心自测（第 2 节命令）；`.xcodeproj` 只允许存在于 `ios/` 内，macOS 包保持无 Xcode 工程；新接口改动前先抓真实响应验证并同步更新自测样例 JSON（红线 4 同样适用于移动端）
 
 ## 9. 完成标准（Definition of Done）
 
